@@ -463,6 +463,10 @@ function processFrameSmall(frame) {
   // 5. Despeckle again at sprite scale: thresholding can shatter thin
   // features into crumbs. Then re-trim the freed margins.
   frame.small = despeckleAndTrim(frame.small);
+
+  // 6. Synthesized-animation frames re-derive their transform from the
+  // freshly processed pixels, so they track every settings change.
+  if (frame.fx && frame.small) frame.small = applyFx(frame.small, frame.fx);
 }
 
 function despeckleAndTrim(small) {
@@ -494,6 +498,11 @@ function despeckleAndTrim(small) {
     if (pixels.length < minIsland) pixels.forEach((p) => { data[p * 4 + 3] = 0; });
   }
 
+  return trimSmall(small);
+}
+
+function trimSmall(small) {
+  const { w, h, data } = small;
   let minX = w, minY = h, maxX = -1, maxY = -1;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -512,6 +521,162 @@ function despeckleAndTrim(small) {
     out.set(data.subarray(src, src + nw * 4), y * nw * 4);
   }
   return { w: nw, h: nh, data: out };
+}
+
+// ─── Animation synthesis (run cycle / bounce) ────────────────────────────────
+//
+// From one pose: if the sprite has detectable legs (two or more separated
+// opaque columns in the bottom region), synthesize a hera-style run cycle —
+// stride contacts (legs scissored) and pass frames (legs tucked, shorter, so
+// bottom-aligned rendering lifts the feet). Otherwise fall back to a
+// squash-bounce pair, the way the Zeus-disguise enemies animate.
+
+function rowSegments(data, w, y) {
+  const segs = [];
+  let start = -1;
+  for (let x = 0; x <= w; x++) {
+    const on = x < w && data[(y * w + x) * 4 + 3] > 0;
+    if (on && start < 0) start = x;
+    else if (!on && start >= 0) { segs.push({ start, end: x - 1 }); start = -1; }
+  }
+  // Close 1px holes so dithered edges don't read as separate limbs.
+  for (let i = segs.length - 2; i >= 0; i--) {
+    if (segs[i + 1].start - segs[i].end <= 2) {
+      segs[i].end = segs[i + 1].end;
+      segs.splice(i + 1, 1);
+    }
+  }
+  return segs.filter((s) => s.end - s.start + 1 >= 2);
+}
+
+function detectLegs(small) {
+  const { w, h, data } = small;
+  const maxLegH = Math.max(3, Math.floor(h * 0.45));
+  let rows = 0, skipped = 0, legTop = -1;
+  const splits = [];
+  for (let y = h - 1; y >= h - maxLegH; y--) {
+    const segs = rowSegments(data, w, y);
+    if (segs.length >= 2) {
+      let gapW = -1, gapC = 0;
+      for (let i = 0; i + 1 < segs.length; i++) {
+        const g = segs[i + 1].start - segs[i].end - 1;
+        if (g > gapW) { gapW = g; gapC = Math.round((segs[i].end + segs[i + 1].start) / 2); }
+      }
+      splits.push(gapC);
+      legTop = y;
+      rows++;
+    } else if (rows === 0 && skipped < 2) {
+      skipped++;   // tolerate feet-together / ground-shadow rows at the very bottom
+    } else {
+      break;
+    }
+  }
+  if (rows < Math.max(3, Math.round(h * 0.08))) return null;
+  splits.sort((a, b) => a - b);
+  return { legTop, split: splits[splits.length >> 1] };
+}
+
+function applyFx(small, fx) {
+  if (fx.type === 'squash') return resampleSmall(small, 1.08, 0.85);
+  const legs = detectLegs(small);
+  if (!legs) {
+    // Legs may vanish when settings change (e.g. tiny sprite height) —
+    // degrade to a mild squash so the cycle still animates.
+    return fx.type === 'pass' ? resampleSmall(small, 1.04, 0.9) : small;
+  }
+  if (fx.type === 'stride') return strideSmall(small, legs, fx.dir);
+  // pass: half stride, legs tucked up
+  return tuckSmall(strideSmall(small, legs, fx.dir * 0.5), legs.legTop);
+}
+
+// Scissor the legs apart: rows below legTop shear away from the gap, ramping
+// with depth, so one leg plants forward and one trails back. A negative amt
+// mirrors the leg region about the gap, making the other leg lead — the two
+// contact poses of a run cycle.
+function strideSmall(small, legs, amt) {
+  const { w, h, data } = small;
+  const legH = h - legs.legTop;
+  const maxShift = Math.max(2, Math.round(legH * 0.55 * Math.abs(amt)));
+  const mirror = amt < 0;
+  const nw = w + 2 * maxShift;
+  const splitOut = legs.split + maxShift;
+  const out = new Uint8ClampedArray(nw * h * 4);
+  for (let y = 0; y < h; y++) {
+    const inLegs = y >= legs.legTop;
+    const s = inLegs ? Math.round(maxShift * (y - legs.legTop + 1) / legH) : 0;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (data[i + 3] === 0) continue;
+      let nx = x + maxShift + (inLegs ? (x <= legs.split ? -s : s) : 0);
+      if (mirror && inLegs) nx = 2 * splitOut - nx;
+      if (nx < 0 || nx >= nw) continue;
+      const o = (y * nw + nx) * 4;
+      out[o] = data[i]; out[o + 1] = data[i + 1]; out[o + 2] = data[i + 2]; out[o + 3] = data[i + 3];
+    }
+  }
+  return trimSmall({ w: nw, h, data: out });
+}
+
+// Compress the leg region vertically (legs tucked mid-stride). The frame gets
+// shorter, and bottom-aligned rendering turns that into lifted feet.
+function tuckSmall(small, legTop, factor = 0.45) {
+  const { w, h, data } = small;
+  const legH = h - legTop;
+  if (legH < 2) return small;
+  const newLegH = Math.max(2, Math.round(legH * factor));
+  const nh = legTop + newLegH;
+  const out = new Uint8ClampedArray(w * nh * 4);
+  out.set(data.subarray(0, legTop * w * 4));
+  for (let ny = 0; ny < newLegH; ny++) {
+    const sy = legTop + Math.min(legH - 1, Math.round(ny * legH / newLegH));
+    out.set(data.subarray(sy * w * 4, (sy + 1) * w * 4), (legTop + ny) * w * 4);
+  }
+  return trimSmall({ w, h: nh, data: out });
+}
+
+function resampleSmall(small, fw, fh) {
+  const { w, h, data } = small;
+  const nw = Math.max(1, Math.round(w * fw)), nh = Math.max(1, Math.round(h * fh));
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    const sy = Math.min(h - 1, Math.floor(y * h / nh));
+    for (let x = 0; x < nw; x++) {
+      const sx = Math.min(w - 1, Math.floor(x * w / nw));
+      const i = (sy * w + sx) * 4, o = (y * nw + x) * 4;
+      out[o] = data[i]; out[o + 1] = data[i + 1]; out[o + 2] = data[i + 2]; out[o + 3] = data[i + 3];
+    }
+  }
+  return { w: nw, h: nh, data: out };
+}
+
+function generateAnimation(idx) {
+  const base = frames[idx];
+  if (!base || !base.small) return;
+  const mkVariant = (name, fx) => ({
+    id: nextFrameId++,
+    name,
+    srcData: base.srcData,
+    premasked: base.premasked,
+    small: null,
+    processed: null,
+    axFrac: base.axFrac,
+    fx,
+  });
+  const legs = detectLegs(base.small);
+  if (legs) {
+    frames.splice(idx + 1, 0,
+      mkVariant('walk0', { type: 'stride', dir: 1 }),
+      mkVariant('pass0', { type: 'pass',   dir: 1 }),
+      mkVariant('walk1', { type: 'stride', dir: -1 }),
+      mkVariant('pass1', { type: 'pass',   dir: -1 }));
+    toast('Legs detected — generated a 4-frame run cycle');
+  } else {
+    const stem = base.name.replace(/\d+$/, '') || base.name;
+    base.name = stem + '0';
+    frames.splice(idx + 1, 0, mkVariant(stem + '1', { type: 'squash' }));
+    toast('No legs found — generated a bounce (squash) frame');
+  }
+  reprocessAll();
 }
 
 // Alpha-weighted box average: transparent source pixels don't bleed the
@@ -748,6 +913,7 @@ function renderFrameCards() {
       row.appendChild(b);
     };
     mk('&#9664;', 'Move earlier', () => moveFrame(idx, -1));
+    mk('&#9889;', 'Auto-animate: run cycle if legs are detected, else a bounce', () => generateAnimation(idx));
     mk('&#10005;', 'Delete frame', () => { frames.splice(idx, 1); renderFrameCards(); rebuildExport(); }, 'del');
     mk('&#9654;', 'Move later', () => moveFrame(idx, +1));
     card.appendChild(row);

@@ -16,8 +16,11 @@ No build step, no server, no dependencies. Open `index.html` and go.
    - median-cut palette quantization, shared across all frames by default so the whole sheet reads as one character
    - optional 1px dark outline
 4. **Frames** — rename frames (`walk0`, `pass0`, `kick`, …), reorder them, and click inside a preview to set the **anchor** (`ax`) — the point the game pins to the character's x position. Anchoring on the head/torso centroid keeps a run cycle rock-steady between frames.
-5. **Animate** — the preview plays your frames in order, pinned by anchor on a ground line, so you can check the cycle before exporting.
-6. **Export** — download the packed PNG (transparent, bottom-aligned baselines, 2px gutters) and copy the generated JS frame table.
+5. **Auto-animate a single pose** — hit **⚡** on any frame:
+   - If the sprite has detectable **legs** (two or more separated opaque columns in its bottom region), the tool synthesizes a 4-frame run cycle in hera-kick's convention: `walk0`/`walk1` contact poses with the legs scissored apart (alternating which leg leads) and `pass0`/`pass1` with the legs tucked and the frame shortened, so bottom-aligned rendering lifts the feet off the ground.
+   - If no legs are found (a blob, a log, a LogBunz bunny…), it generates a squash frame instead — a `name0`/`name1` bounce pair, the same two-frame animation the Zeus-disguise enemies use.
+6. **Animate** — the preview plays your frames in order, pinned by anchor on a ground line, so you can check the cycle before exporting.
+7. **Export** — download the packed PNG (transparent, bottom-aligned baselines, 2px gutters) and copy the generated JS frame table.
 
 ## Dropping sprites into a runner game
 
