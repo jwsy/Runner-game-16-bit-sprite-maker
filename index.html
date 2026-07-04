@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>16-Bit Sprite Maker</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%231a1024'/%3E%3Crect x='3' y='3' width='4' height='4' fill='%23f5c542'/%3E%3Crect x='9' y='3' width='4' height='4' fill='%233ecfb2'/%3E%3Crect x='3' y='9' width='4' height='4' fill='%23e05c6e'/%3E%3Crect x='9' y='9' width='4' height='4' fill='%23f0e6ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>16-Bit Sprite Maker</h1>
+    <p class="tagline">Turn reference images into runner-game sprite sheets &mdash; drop the PNG + frame data straight into your game.</p>
+  </header>
+
+  <main class="columns">
+
+    <!-- ── Column 1: References ─────────────────────────────────────────── -->
+    <section class="panel" id="refPanel">
+      <h2>1 &middot; References</h2>
+
+      <div class="dropzone" id="dropzone" tabindex="0">
+        <p><strong>Drop images here</strong><br>or click to browse &middot; or paste from clipboard</p>
+        <input type="file" id="fileInput" accept="image/*" multiple hidden>
+      </div>
+
+      <div class="thumbs" id="refThumbs"></div>
+
+      <div class="canvas-wrap" id="refCanvasWrap">
+        <canvas id="refCanvas" width="480" height="360"></canvas>
+        <p class="hint" id="refHint">Load a reference image, then drag a box around a pose to select it.</p>
+      </div>
+
+      <div class="toolbar">
+        <button id="extractBtn" disabled>Extract selection</button>
+        <button id="autoBtn" disabled>Auto-detect sprites</button>
+        <button id="pickBtn" disabled title="Then click the background color in the image">Pick bg color</button>
+        <span class="swatch" id="pickSwatch" title="Current background key color"></span>
+      </div>
+    </section>
+
+    <!-- ── Column 2: Settings + Frames ──────────────────────────────────── -->
+    <section class="panel" id="framesPanel">
+      <h2>2 &middot; Pixelate</h2>
+
+      <div class="settings">
+        <label>Sprite height
+          <input type="range" id="targetH" min="16" max="256" step="8" value="96">
+          <output id="targetHOut">96px</output>
+        </label>
+        <label>Colors
+          <select id="colorCount">
+            <option>8</option>
+            <option selected>16</option>
+            <option>24</option>
+            <option>32</option>
+            <option>48</option>
+            <option>64</option>
+          </select>
+        </label>
+        <label>Background
+          <select id="bgMode">
+            <option value="auto" selected>Auto (flood from edges)</option>
+            <option value="color">Picked color</option>
+            <option value="none">Keep (already transparent)</option>
+          </select>
+        </label>
+        <label>Tolerance
+          <input type="range" id="tolerance" min="0" max="128" value="48">
+          <output id="toleranceOut">48</output>
+        </label>
+        <label class="check"><input type="checkbox" id="sharedPalette" checked> Shared palette across frames</label>
+        <label class="check"><input type="checkbox" id="outline" checked> 1px dark outline</label>
+        <label class="check"><input type="checkbox" id="despeckle" checked> Remove stray specks</label>
+      </div>
+
+      <h2>3 &middot; Frames</h2>
+      <p class="hint">Click a frame preview to set its anchor (<code>ax</code>) &mdash; the point the game pins to the character position.</p>
+      <div class="frame-list" id="frameList">
+        <p class="empty" id="framesEmpty">No frames yet &mdash; extract some from a reference.</p>
+      </div>
+    </section>
+
+    <!-- ── Column 3: Preview + Export ───────────────────────────────────── -->
+    <section class="panel" id="outPanel">
+      <h2>4 &middot; Animate</h2>
+      <div class="canvas-wrap anim-wrap">
+        <canvas id="animCanvas" width="260" height="200"></canvas>
+      </div>
+      <div class="toolbar">
+        <button id="playBtn">&#10074;&#10074; Pause</button>
+        <label class="inline">FPS
+          <input type="range" id="fps" min="1" max="24" value="8">
+          <output id="fpsOut">8</output>
+        </label>
+      </div>
+
+      <h2>5 &middot; Export</h2>
+      <div class="settings">
+        <label>Sheet name
+          <input type="text" id="sheetName" value="sprites" maxlength="32" spellcheck="false">
+        </label>
+        <label>Export scale
+          <select id="exportScale">
+            <option value="1" selected>1&times;</option>
+            <option value="2">2&times;</option>
+            <option value="3">3&times;</option>
+            <option value="4">4&times;</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="canvas-wrap sheet-wrap">
+        <canvas id="sheetCanvas" width="260" height="80"></canvas>
+      </div>
+
+      <div class="toolbar">
+        <button id="downloadPngBtn" disabled>Download PNG</button>
+        <button id="downloadJsonBtn" disabled>Download JSON</button>
+        <button id="copyJsBtn" disabled>Copy JS</button>
+      </div>
+
+      <textarea id="jsOut" readonly rows="10" spellcheck="false"
+        placeholder="// Frame metadata appears here — paste it into your game next to the sheet PNG."></textarea>
+    </section>
+
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
